@@ -3,13 +3,19 @@ package app.callift
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.tanh
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONObject
@@ -161,7 +167,7 @@ object MusicLib {
  */
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
-    private var enhancer: LoudnessEnhancer? = null
+    private val boost = BoostProcessor()
 
     companion object {
         var instance: MusicService? = null
@@ -170,12 +176,15 @@ class MusicService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val sid = getSystemService(AudioManager::class.java).generateAudioSessionId()
-        val player = ExoPlayer.Builder(this)
+        // Our own boost stage in the audio pipeline, so it works the same on every phone.
+        val factory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(boost)).build()
+        }
+        val player = ExoPlayer.Builder(this, factory)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        player.setAudioSessionId(sid)
         // Sounds only: never decode the picture of videos saved from TikTok. Some phones can't decode
         // TikTok's video format, and a video decoder error would stop the sound partway through.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -183,7 +192,6 @@ class MusicService : MediaSessionService() {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .setTrackTypeDisabled(C.TRACK_TYPE_IMAGE, true)
             .build()
-        enhancer = runCatching { LoudnessEnhancer(sid) }.getOrNull()
         val open = PendingIntent.getActivity(
             this, 30, Intent(this, MainActivity::class.java).putExtra("tab", "me"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -193,14 +201,11 @@ class MusicService : MediaSessionService() {
         setVolume(volume(this))
     }
 
-    /** 0–200. Up to 100 is the player's own volume; above that, a gentle loudness boost. */
+    /** 0–200. Up to 100 is the player's own volume; above that, up to +18 dB (about 8x) through the limiter. */
     fun setVolume(v: Int) {
         val x = v.coerceIn(0, 200)
         session?.player?.volume = minOf(x, 100) / 100f
-        enhancer?.let { e ->
-            val gain = if (x > 100) (x - 100) * 10 else 0 // millibels: 200% = +10 dB
-            runCatching { e.setTargetGain(gain); e.enabled = gain > 0 }
-        }
+        boost.gain = if (x > 100) Math.pow(10.0, (x - 100) * 0.18 / 20).toFloat() else 1f
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -212,9 +217,42 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         instance = null
-        enhancer?.release(); enhancer = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
+    }
+}
+
+/**
+ * Volume boost: multiplies the sound, then a soft limiter smoothly rounds off peaks above 60%
+ * instead of hard clipping, so 200% is very loud without crackling.
+ */
+class BoostProcessor : BaseAudioProcessor() {
+    @Volatile var gain = 1f
+
+    override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (f.encoding != C.ENCODING_PCM_16BIT && f.encoding != C.ENCODING_PCM_FLOAT) throw AudioProcessor.UnhandledAudioFormatException(f)
+        return f
+    }
+
+    override fun queueInput(input: ByteBuffer) {
+        val size = input.remaining()
+        if (size == 0) return
+        val out = replaceOutputBuffer(size)
+        val g = gain
+        if (g <= 1.001f) out.put(input)
+        else if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+            while (input.remaining() >= 2) out.putShort((shape(input.short / 32768f * g) * 32767f).toInt().toShort())
+        } else {
+            while (input.remaining() >= 4) out.putFloat(shape(input.float * g))
+        }
+        out.flip()
+    }
+
+    private fun shape(x: Float): Float {
+        val a = abs(x)
+        if (a <= 0.6f) return x
+        val y = 0.6f + 0.4f * tanh((a - 0.6f) / 0.4f)
+        return if (x < 0) -y else y
     }
 }
