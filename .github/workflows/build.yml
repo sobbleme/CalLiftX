@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -57,3 +60,18 @@ jobs:
         with:
           name: calliftx-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # Publish as a release so this link always points at the newest build:
+      # https://github.com/sobbleme/CalLiftX/releases/latest/download/CalLiftX.apk
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk out/CalLiftX.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: CalLift X build ${{ github.run_number }}
+          body: "Debug build from ${{ github.sha }}. On your phone, open the APK below to install."
+          make_latest: "true"
+          files: out/CalLiftX.apk
