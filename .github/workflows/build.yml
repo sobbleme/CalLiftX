@@ -27,8 +27,9 @@ jobs:
         run: |
           yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
 
-      # Optional: sign with a shared debug key so each build installs over the previous one.
-      # Needs the KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_PASSWORD secrets; skipped without them.
+      # Sign every build with the same shared key so each one installs over the previous one
+      # and keeps the user's data. Needs the KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_PASSWORD secrets.
+      # Without them the build stops rather than publish an APK that would force an uninstall.
       - name: Decode shared keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -38,7 +39,8 @@ jobs:
             echo "CALLIFT_KEYSTORE=$RUNNER_TEMP/calliftx-debug.jks" >> "$GITHUB_ENV"
             echo "Using the shared keystore"
           else
-            echo "No KEYSTORE_BASE64 secret; using the default debug key"
+            echo "::error::KEYSTORE_BASE64 secret missing. A build signed with another key would not install over the current app."
+            exit 1
           fi
 
       - name: Build debug APK

@@ -9,10 +9,13 @@ plugins {
 // Without it, Gradle uses the machine's normal debug key.
 val sharedKeystore = System.getenv("CALLIFT_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
 
+// Each CI build gets a higher version number (the Actions run number), so Android treats it as an update.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "app.callift"
     compileSdk = 35
-    defaultConfig { applicationId = "app.callift.x"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0" }
+    defaultConfig { applicationId = "app.callift.x"; minSdk = 26; targetSdk = 35; versionCode = buildNumber; versionName = "1.0.$buildNumber" }
     signingConfigs {
         if (sharedKeystore != null) {
             create("shared") {
