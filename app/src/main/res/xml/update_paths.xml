@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Lets Android's installer read the downloaded update from the app's cache. -->
+<!-- Lets other apps read files CalLift shares: the downloaded update, and workout summary images. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="share" path="share/" />
 </paths>

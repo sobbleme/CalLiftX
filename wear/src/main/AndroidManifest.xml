@@ -2,13 +2,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:label="CalLift Timer" android:icon="@mipmap/ic_launcher" android:theme="@android:style/Theme.DeviceDefault">
-        <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+        <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Receives the rest timer from the phone app. -->
+        <service android:name=".PhoneListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/callift" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".DoneReceiver" android:exported="false" />
     </application>
 </manifest>

@@ -1,9 +1,19 @@
 package app.callift
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -106,6 +116,97 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun startUpdate() = runOnUiThread { updater.start() }
+
+        /** Rest timer: end time in ms (0 = stopped). Shows the lock-screen countdown and tells the watch. */
+        @JavascriptInterface
+        fun restSync(end: Double, label: String) = runOnUiThread {
+            val e = end.toLong()
+            if (e > 0) askNotifyOnce()
+            RestTimer.sync(this@MainActivity, e, label.take(40))
+            Watch.sendRest(this@MainActivity, e, label.take(40))
+        }
+
+        /** Today's numbers and reminder settings, for the widget and reminders. */
+        @JavascriptInterface
+        fun sync(json: String) {
+            if (json.length > 20_000) return
+            Store.put(this@MainActivity, "data", json)
+            runOnUiThread { CalLiftWidget.refresh(this@MainActivity); Reminders.schedule(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun askNotify() = runOnUiThread { requestNotify(force = true) }
+
+        @JavascriptInterface
+        fun scanBarcode() = runOnUiThread { scan() }
+
+        @JavascriptInterface
+        fun shareImage(b64: String) = runOnUiThread { share(b64) }
+
+        @JavascriptInterface
+        fun pickBackup() = runOnUiThread { createBackup.launch("CalLiftX-backup.json") }
+
+        @JavascriptInterface
+        fun autoBackup(json: String) { Backup.write(this@MainActivity, json) }
+
+        @JavascriptInterface
+        fun stopBackup() = Backup.stop(this@MainActivity)
+
+        @JavascriptInterface
+        fun backupInfo() = runJs("window.onBackupInfo&&window.onBackupInfo(${Backup.info(this@MainActivity)})")
+
+        @JavascriptInterface
+        fun pickRestore() = runOnUiThread { openRestore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+    }
+
+    /** Runs JavaScript in the page from any thread. */
+    fun runJs(code: String) { web.post { web.evaluateJavascript(code, null) } }
+
+    private val notifyPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun requestNotify(force: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (!force && Store.get(this, "askedNotify") != null) return
+        Store.put(this, "askedNotify", "1")
+        notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun askNotifyOnce() = requestNotify(force = false)
+
+    private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) { Backup.set(this, uri); runJs("window.onBackupInfo&&window.onBackupInfo(${Backup.info(this, fresh = true)})") }
+    }
+
+    private val openRestore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } }.getOrNull() }
+            if (text != null && text.length < 30_000_000) runJs("window.onRestoreText&&window.onRestoreText(${JSONObject.quote(text)})")
+        }
+    }
+
+    private fun scan() {
+        val opts = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E)
+            .build()
+        GmsBarcodeScanning.getClient(this, opts).startScan()
+            .addOnSuccessListener { b -> runJs("window.onBarcode&&window.onBarcode(${JSONObject.quote(b.rawValue ?: "")})") }
+            .addOnFailureListener { runJs("window.onBarcodeFail&&window.onBarcodeFail()") }
+    }
+
+    private fun share(b64: String) {
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
+                    java.io.File(dir, "callift-workout.png").apply { writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }
+                }.getOrNull()
+            } ?: return@launch
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", f)
+            val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, "Share your workout"))
+        }
     }
 
     private val updater by lazy { Updater(this) { code -> web.post { web.evaluateJavascript(code, null) } } }
@@ -113,6 +214,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updater.resume()
+        Watch.listen(this, true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Watch.listen(this, false)
     }
 
     /** Background around the WebView; follows the page's color theme. */
@@ -184,6 +291,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Page.activity = java.lang.ref.WeakReference(this)
         // Light cream background everywhere, so status and nav bar icons should be dark.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),

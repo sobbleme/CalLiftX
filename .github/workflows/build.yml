@@ -49,10 +49,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -x ./gradlew ]; then
-            ./gradlew :app:assembleDebug --stacktrace
+            ./gradlew :app:assembleDebug :wear:assembleDebug --stacktrace
           elif command -v gradle >/dev/null 2>&1; then
             gradle --version
-            gradle :app:assembleDebug --stacktrace
+            gradle :app:assembleDebug :wear:assembleDebug --stacktrace
           else
             echo "No Gradle available on the runner"
             exit 1
@@ -61,7 +61,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: calliftx-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            wear/build/outputs/apk/debug/*.apk
 
       # Publish as a release so this link always points at the newest build:
       # https://github.com/sobbleme/CalLiftX/releases/latest/download/CalLiftX.apk
@@ -69,6 +71,7 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/CalLiftX.apk
+          cp wear/build/outputs/apk/debug/wear-debug.apk out/CalLiftX-Watch.apk
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -76,4 +79,6 @@ jobs:
           name: CalLift X build ${{ github.run_number }}
           body: "Debug build from ${{ github.sha }}. On your phone, open the APK below to install."
           make_latest: "true"
-          files: out/CalLiftX.apk
+          files: |
+            out/CalLiftX.apk
+            out/CalLiftX-Watch.apk
