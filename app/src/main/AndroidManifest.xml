@@ -59,6 +59,10 @@
         <service android:name=".MusicService" android:exported="true" android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
         </service>
+        <!-- Headphone / Bluetooth play buttons resume CalLift's music when it was the last thing playing. -->
+        <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON" /></intent-filter>
+        </receiver>
         <!-- Barcode scanner UI comes from Google Play services; download it ahead of time. -->
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
         <provider android:name="androidx.core.content.FileProvider"

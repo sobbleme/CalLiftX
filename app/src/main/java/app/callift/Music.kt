@@ -7,6 +7,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -34,6 +39,25 @@ object MusicLib {
         if (id.matches(Regex("[a-z0-9]{4,24}"))) dir(c).listFiles()?.firstOrNull { it.nameWithoutExtension == id } else null
 
     fun delete(c: Context, id: String) { file(c, id)?.delete() }
+
+    /** Builds the player queue from the page's {items:[{id,t,by}], start}. Skips missing files. */
+    fun queue(c: Context, o: JSONObject): Pair<List<MediaItem>, Int> {
+        val arr = o.optJSONArray("items") ?: return emptyList<MediaItem>() to 0
+        val items = ArrayList<MediaItem>()
+        var start = 0
+        val wanted = o.optInt("start")
+        for (i in 0 until arr.length()) {
+            val it = arr.optJSONObject(i) ?: continue
+            val f = file(c, it.optString("id")) ?: continue
+            if (i == wanted) start = items.size
+            items.add(
+                MediaItem.Builder().setMediaId(it.optString("id")).setUri(Uri.fromFile(f))
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(it.optString("t")).setArtist(it.optString("by").ifEmpty { "CalLift X" }).build())
+                    .build()
+            )
+        }
+        return items to start
+    }
 
     /** Copies a picked or shared audio/video file. Returns {id, t} or null. */
     fun import(c: Context, uri: Uri): JSONObject? = runCatching {
@@ -196,7 +220,27 @@ class MusicService : MediaSessionService() {
             this, 30, Intent(this, MainActivity::class.java).putExtra("tab", "me"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        // Remember where we are, so a headphone button press can pick up here even after the app was closed.
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) savePlace(p)
+            }
+        })
+        session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(object : MediaSession.Callback {
+            // Called when a headphone or Bluetooth button asks CalLift to play while nothing is loaded.
+            override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val ctx = this@MusicService
+                val last = Store.get(ctx, "mlast")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    ?: return Futures.immediateFailedFuture(UnsupportedOperationException("nothing to resume"))
+                val (items, start) = MusicLib.queue(ctx, last)
+                if (items.isEmpty()) return Futures.immediateFailedFuture(UnsupportedOperationException("nothing to resume"))
+                val cur = items.indexOfFirst { it.mediaId == Store.get(ctx, "mcur") }
+                val pos = if (cur >= 0) Store.get(ctx, "mpos")?.toLongOrNull() ?: 0L else 0L
+                s.player.repeatMode = Store.get(ctx, "mrep")?.toIntOrNull() ?: Player.REPEAT_MODE_ALL
+                s.player.shuffleModeEnabled = Store.get(ctx, "mshuf") == "1"
+                return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, if (cur >= 0) cur else start, pos))
+            }
+        }).build()
         instance = this
         setVolume(volume(this))
     }
@@ -208,6 +252,13 @@ class MusicService : MediaSessionService() {
         boost.gain = if (x > 100) Math.pow(10.0, (x - 100) * 0.18 / 20).toFloat() else 1f
     }
 
+    private fun savePlace(p: Player) {
+        Store.put(this, "mcur", p.currentMediaItem?.mediaId)
+        Store.put(this, "mpos", p.currentPosition.toString())
+        Store.put(this, "mrep", p.repeatMode.toString())
+        Store.put(this, "mshuf", if (p.shuffleModeEnabled) "1" else "0")
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -217,6 +268,7 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         instance = null
+        session?.player?.let { savePlace(it) }
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

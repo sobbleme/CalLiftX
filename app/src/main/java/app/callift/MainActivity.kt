@@ -270,27 +270,9 @@ class MainActivity : ComponentActivity() {
 
     private fun playList(json: String) {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
-        val arr = o.optJSONArray("items") ?: return
-        val items = ArrayList<androidx.media3.common.MediaItem>()
-        var start = 0
-        val wanted = o.optInt("start")
-        for (i in 0 until arr.length()) {
-            val it = arr.getJSONObject(i)
-            val f = MusicLib.file(this, it.optString("id")) ?: continue
-            if (i == wanted) start = items.size
-            items.add(
-                androidx.media3.common.MediaItem.Builder()
-                    .setMediaId(it.optString("id"))
-                    .setUri(Uri.fromFile(f))
-                    .setMediaMetadata(
-                        androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle(it.optString("t"))
-                            .setArtist(it.optString("by").ifEmpty { "CalLift X" })
-                            .build()
-                    ).build()
-            )
-        }
+        val (items, start) = MusicLib.queue(this, o)
         if (items.isEmpty()) { runJs("window.toastMsg&&window.toastMsg('That sound file is missing')"); return }
+        Store.put(this, "mlast", json.take(200_000)) // so headphone buttons can resume it later
         askNotifyOnce()
         withController { c ->
             c.setMediaItems(items, start, 0)
@@ -299,7 +281,6 @@ class MainActivity : ComponentActivity() {
             c.prepare(); c.play()
         }
     }
-
     private val pickSounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> importSounds(uris) }
 
     private fun importSounds(uris: List<Uri>) {
