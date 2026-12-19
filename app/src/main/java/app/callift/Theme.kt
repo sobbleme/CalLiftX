@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 /** Cartoon palette: flat fills, ink outlines, hard shadows. No gradients, no glows. */
 object Cartoon {
     val Ink = Color(0xFF1C1B22)
-    val Paper = Color(0xFFFFF6E5)
+    val Paper = Color(0xFFF4E4C1)
     val Orange = Color(0xFFFF8A3D)
     val Yellow = Color(0xFFFFD23F)
     val Mint = Color(0xFF5EE6B0)

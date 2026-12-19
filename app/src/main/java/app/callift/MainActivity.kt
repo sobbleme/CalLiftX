@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -84,7 +87,22 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch { prefs.setLastTab(tab) }
             }
         }
+
+        /** Called when the page's color theme changes, so the area around the page matches it. */
+        @JavascriptInterface
+        fun setTheme(bg: String, dark: Boolean) {
+            val parsed = runCatching { Color.parseColor(bg.trim()) }.getOrNull() ?: return
+            runOnUiThread {
+                shellBg = ComposeColor(parsed)
+                web.setBackgroundColor(parsed)
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+        }
     }
+
+    /** Background around the WebView; follows the page's color theme. */
+    private var shellBg by mutableStateOf(Cartoon.Paper)
 
     private suspend fun read(c: HealthConnectClient) {
         val zone = ZoneId.systemDefault()
@@ -134,7 +152,7 @@ class MainActivity : ComponentActivity() {
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
-        w.setBackgroundColor(0xFFFFF6E5.toInt())
+        w.setBackgroundColor(0xFFF4E4C1.toInt())
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
             override fun onPageFinished(view: WebView, url: String) = onPageReady()
@@ -176,7 +194,7 @@ class MainActivity : ComponentActivity() {
             factory = { (web.parent as? ViewGroup)?.removeView(web); web },
             modifier = Modifier
                 .fillMaxSize()
-                .background(Cartoon.Paper)
+                .background(shellBg)
                 .safeDrawingPadding(),
         )
     }
