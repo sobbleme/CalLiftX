@@ -1,6 +1,7 @@
 package app.callift
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -132,7 +134,7 @@ class MainActivity : ComponentActivity() {
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
-        w.setBackgroundColor(0xFF0B0F14.toInt())
+        w.setBackgroundColor(0xFFFFF6E5.toInt())
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
             override fun onPageFinished(view: WebView, url: String) = onPageReady()
@@ -150,7 +152,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Light cream background everywhere, so status and nav bar icons should be dark.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         setContent {
             CalLiftTheme {
                 val state by prefs.state.collectAsState(initial = null)
@@ -170,7 +176,7 @@ class MainActivity : ComponentActivity() {
             factory = { (web.parent as? ViewGroup)?.removeView(web); web },
             modifier = Modifier
                 .fillMaxSize()
-                .background(Cartoon.Ink)
+                .background(Cartoon.Paper)
                 .safeDrawingPadding(),
         )
     }
