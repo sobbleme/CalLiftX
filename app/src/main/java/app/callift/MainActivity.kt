@@ -1,7 +1,9 @@
 package app.callift
 
+import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -9,7 +11,18 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
@@ -21,6 +34,7 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +43,8 @@ import java.time.Period
 import java.time.ZoneId
 
 class MainActivity : ComponentActivity() {
-    private lateinit var web: WebView
+    private val prefs by lazy { Prefs(applicationContext) }
+    private val web: WebView by lazy { buildWebView() }
     private var chooser: ValueCallback<Array<Uri>>? = null
     private val perms = setOf(
         HealthPermission.getReadPermission(StepsRecord::class),
@@ -46,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private fun client(): HealthConnectClient? =
         if (HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE) HealthConnectClient.getOrCreate(this) else null
 
+    /** Health Connect bridge, exposed to the page as window.AndroidHealth. */
     inner class Bridge {
         @JavascriptInterface
         fun sync() {
@@ -54,6 +70,16 @@ class MainActivity : ComponentActivity() {
                     val c = client() ?: return@launch push("[]")
                     if (c.permissionController.getGrantedPermissions().containsAll(perms)) read(c) else ask.launch(perms)
                 }
+            }
+        }
+    }
+
+    /** Native shell bridge, exposed as window.AndroidShell. Its presence tells the page it is hosted. */
+    inner class Shell {
+        @JavascriptInterface
+        fun onTab(tab: String) {
+            if (tab.length <= 12 && tab.all { it.isLetter() }) {
+                lifecycleScope.launch { prefs.setLastTab(tab) }
             }
         }
     }
@@ -88,22 +114,64 @@ class MainActivity : ComponentActivity() {
         web.post { web.evaluateJavascript("window.onHealth&&window.onHealth(${JSONObject.quote(json)})", null) }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        web = WebView(this)
-        setContentView(web)
-        val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
+    /** Runs once the page has loaded: hands over the onboarding profile (first time only) and restores the last tab. */
+    private fun onPageReady() {
+        lifecycleScope.launch {
+            val s = prefs.state.first()
+            if (s.onboarded && !s.profileApplied) {
+                web.evaluateJavascript("window.applyProfile&&window.applyProfile(${JSONObject.quote(s.profile.toJson())})", null)
+                prefs.markProfileApplied()
+            }
+            web.evaluateJavascript("window.setTab&&window.setTab(${JSONObject.quote(s.lastTab)})", null)
         }
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(w: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWebView(): WebView {
+        val w = WebView(this)
+        val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        w.setBackgroundColor(0xFF0B0F14.toInt())
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
+            override fun onPageFinished(view: WebView, url: String) = onPageReady()
+        }
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                 chooser?.onReceiveValue(null); chooser = cb; pick.launch("*/*"); return true
             }
         }
-        web.addJavascriptInterface(Bridge(), "AndroidHealth")
-        web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+        w.addJavascriptInterface(Bridge(), "AndroidHealth")
+        w.addJavascriptInterface(Shell(), "AndroidShell")
+        w.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+        return w
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            CalLiftTheme {
+                val state by prefs.state.collectAsState(initial = null)
+                val s = state
+                when {
+                    s == null -> Box(Modifier.fillMaxSize().background(Cartoon.Paper))
+                    !s.onboarded -> Onboarding { profile -> lifecycleScope.launch { prefs.finishOnboarding(profile) } }
+                    else -> WebShell()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun WebShell() {
+        AndroidView(
+            factory = { (web.parent as? ViewGroup)?.removeView(web); web },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Cartoon.Ink)
+                .safeDrawingPadding(),
+        )
     }
 }
