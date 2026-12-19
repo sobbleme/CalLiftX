@@ -44,8 +44,9 @@ private fun channels(c: Context) {
     nm.createNotificationChannel(NotificationChannel("remind", "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
 }
 
-private fun openApp(c: Context, req: Int) = PendingIntent.getActivity(
-    c, req, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+private fun openApp(c: Context, req: Int, tab: String? = null) = PendingIntent.getActivity(
+    c, req, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        .apply { if (tab != null) putExtra("tab", tab) },
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 )
 
@@ -102,51 +103,141 @@ object RestTimer {
     }
 }
 
-/** Daily reminders: workout (on planned days, if not trained yet) and food (if nothing logged). */
+/**
+ * Daily reminders, Duolingo style: each item has its own time and only fires if that thing
+ * isn't done yet today. Messages rotate and get cheekier after a few days away.
+ */
 object Reminders {
+    private data class Kind(val key: String, val timeKey: String, val def: String, val tab: String, val title: String, val req: Int, val id: Int)
+
+    private val KINDS = listOf(
+        Kind("w", "wt", "17:00", "lift", "Workout time", 10, 51),
+        Kind("f", "ft", "20:30", "day", "Food log", 11, 52),
+        Kind("p", "pt", "19:30", "day", "Protein", 13, 53),
+        Kind("h", "ht", "15:00", "day", "Water", 14, 54),
+        Kind("c", "ct", "18:00", "rank", "Weekly challenges", 15, 55),
+        Kind("s", "st", "21:00", "day", "Streak", 16, 56),
+    )
+
+    private val LINES = mapOf(
+        "w" to listOf(
+            "🥊 %s is on today's card, pal! Them weights ain't gonna lift themselves.",
+            "🎺 Ding ding! Round one: %s. Lace up!",
+            "💪 Your muscles sent a telegram: \"Where's %s?\"",
+            "🏋️ The barbell's been waitin' all day for %s. Don't stand it up!",
+            "⭐ Stars and EXP are on the line. %s, let's go!"
+        ),
+        "f" to listOf(
+            "🍽️ Your belly's got a story to tell. Log it before bedtime!",
+            "📝 Psst! Today's food log is lookin' mighty empty.",
+            "🥪 What'd you munch today? Two taps and you're done.",
+            "🎩 A gentleman logs his supper. So does a lady. Tap here!"
+        ),
+        "p" to listOf(
+            "🥚 %s g of protein still to go. Your muscles are hungry!",
+            "🍗 Protein check! %s g left. A shake would do the trick.",
+            "💪 Gains need fuel: %s g of protein to hit your goal."
+        ),
+        "h" to listOf(
+            "💧 Glug glug! You're %s ml behind on water.",
+            "🚰 Even cartoon heroes need water. %s ml to go!",
+            "🥤 Your water bottle's feelin' lonely. %s ml left today."
+        ),
+        "c" to listOf(
+            "🎯 %s weekly challenge(s) left, and the week ends Sunday. Stars are waitin'!",
+            "⭐ Don't leave Stars on the table! %s challenge(s) to finish this week.",
+            "🎯 Tick tock! %s challenge(s) left before Monday resets 'em."
+        ),
+        "s" to listOf(
+            "🔥 Your %s-day streak is hangin' by a thread! Log something today.",
+            "😱 Yikes! That %s-day streak ends at midnight unless you log food.",
+            "🔥 Don't let the %s-day flame go out, champ!"
+        ),
+    )
+
+    private val AWAY = listOf(
+        "👀 We haven't seen you in %s days... The dumbbells are gettin' dusty!",
+        "🎻 Cue the sad violin. It's been %s days. Come back, champ!",
+        "🥊 %s days off? Even the boss is laughin'. Show 'em who's boss!"
+    )
+
     private fun at(hhmm: String?, def: String): LocalTime = runCatching { LocalTime.parse(hhmm ?: def) }.getOrDefault(LocalTime.parse(def))
+
+    private fun intent(c: Context, k: Kind) = PendingIntent.getBroadcast(
+        c, k.req, Intent(c, NativeReceiver::class.java).setAction(NativeReceiver.REMIND).putExtra("kind", k.key),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
 
     fun schedule(c: Context) {
         val am = c.getSystemService(AlarmManager::class.java)
         val rem = Store.data(c).optJSONObject("rem") ?: JSONObject()
-        for ((kind, on, time, req) in listOf(
-            Quad("w", rem.optBoolean("w"), at(rem.optString("wt", ""), "17:00"), 10),
-            Quad("f", rem.optBoolean("f"), at(rem.optString("ft", ""), "20:30"), 11)
-        )) {
-            val pi = PendingIntent.getBroadcast(c, req, Intent(c, NativeReceiver::class.java).setAction(NativeReceiver.REMIND).putExtra("kind", kind),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        for (k in KINDS) {
+            val pi = intent(c, k)
             am.cancel(pi)
-            if (!on) continue
-            var next = LocalDateTime.of(LocalDate.now(), time)
+            if (!rem.optBoolean(k.key)) continue
+            var next = LocalDateTime.of(LocalDate.now(), at(rem.optString(k.timeKey, ""), k.def))
             if (!next.isAfter(LocalDateTime.now())) next = next.plusDays(1)
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
         }
     }
 
-    fun fire(c: Context, kind: String) {
+    /** The nudge text, or null when it's already done today (smart timing). */
+    private fun text(c: Context, key: String): String? {
         val d = Store.data(c)
-        val isToday = d.optString("day") == LocalDate.now().toString()
-        val dow = LocalDate.now().dayOfWeek.value % 7 // 0 = Sunday, like JavaScript
-        val text = when (kind) {
+        val now = LocalDate.now()
+        val fresh = d.optString("day") == now.toString()
+        val dow = now.dayOfWeek.value % 7 // 0 = Sunday, like JavaScript
+        val pick = { list: List<String>, arg: Any? -> list[(now.dayOfYear + key.hashCode()).mod(list.size)].format(arg) }
+        val away = runCatching { java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(d.optString("last")), now) }.getOrDefault(0L)
+        val lines = LINES.getValue(key)
+        return when (key) {
             "w" -> {
                 val plan = d.optJSONObject("plan")?.optString(dow.toString(), "") ?: ""
-                if (plan.isEmpty() || (isToday && d.optBoolean("trained"))) null else "You planned $plan today. Let's go! 💪"
+                when {
+                    plan.isEmpty() || (fresh && d.optBoolean("trained")) -> null
+                    away >= 3 -> pick(AWAY, away)
+                    else -> pick(lines, plan)
+                }
             }
-            else -> if (isToday && d.optBoolean("food")) null else "Haven't logged food today? Tap to add it."
+            "f" -> if (fresh && d.optBoolean("food")) null else if (away >= 3) pick(AWAY, away) else pick(lines, null)
+            "p" -> {
+                val goal = d.optInt("ptarget"); val got = if (fresh) d.optInt("protein") else 0
+                if (goal <= 0 || got >= goal * 0.9 || !(fresh && d.optBoolean("food"))) null else pick(lines, goal - got)
+            }
+            "h" -> {
+                val goal = d.optInt("wgoal"); val got = if (fresh) d.optInt("water") else 0
+                if (goal <= 0 || got >= goal * 0.75) null else pick(lines, goal - got)
+            }
+            "c" -> {
+                if (dow != 5 && dow != 6 && dow != 0) null // Friday to Sunday only
+                else {
+                    val monday = now.minusDays(((now.dayOfWeek.value + 6) % 7).toLong()).toString()
+                    val left = if (d.optString("chWeek") == monday) d.optInt("chLeft") else 3
+                    if (left <= 0) null else pick(lines, left)
+                }
+            }
+            "s" -> {
+                val st = d.optInt("streak")
+                if (st <= 0 || (fresh && d.optBoolean("safe")) || away >= 2) null else pick(lines, st)
+            }
+            else -> null
         }
-        if (text != null && canNotify(c)) {
+    }
+
+    fun fire(c: Context, key: String) {
+        val k = KINDS.firstOrNull { it.key == key }
+        val text = if (k != null) text(c, key) else null
+        if (k != null && text != null && canNotify(c)) {
             channels(c)
             val n = NotificationCompat.Builder(c, "remind").setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle(if (kind == "w") "Workout time" else "Food log").setContentText(text)
-                .setAutoCancel(true).setContentIntent(openApp(c, 12)).build()
-            runCatching { NotificationManagerCompat.from(c).notify(if (kind == "w") 51 else 52, n) }
+                .setContentTitle(k.title).setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true).setContentIntent(openApp(c, 60 + k.req, k.tab)).build()
+            runCatching { NotificationManagerCompat.from(c).notify(k.id, n) }
         }
         schedule(c)
     }
-
-    private data class Quad(val a: String, val b: Boolean, val c: LocalTime, val d: Int)
 }
-
 class NativeReceiver : BroadcastReceiver() {
     companion object {
         const val REST_DONE = "app.callift.REST_DONE"

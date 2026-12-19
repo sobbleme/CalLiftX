@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.FileProvider
+import androidx.media3.common.Player
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -157,6 +158,184 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun pickRestore() = runOnUiThread { openRestore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+
+        // ----- Music (Profile → Music) -----
+        @JavascriptInterface
+        fun musicPick() = runOnUiThread { pickSounds.launch(arrayOf("audio/*", "video/*")) }
+
+        /** {items:[{id,t,by}], start, rep:"all"|"one"|"off", shuf} */
+        @JavascriptInterface
+        fun musicPlay(json: String) = runOnUiThread { playList(json) }
+
+        @JavascriptInterface
+        fun musicCmd(cmd: String) = runOnUiThread {
+            withController { c ->
+                when (cmd) {
+                    "toggle" -> if (c.isPlaying) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0); c.play() }
+                    "next" -> c.seekToNextMediaItem()
+                    "prev" -> c.seekToPreviousMediaItem()
+                    "stop" -> { c.stop(); c.clearMediaItems() }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun musicMode(rep: String, shuf: Boolean) = runOnUiThread {
+            controller?.let { c -> c.repeatMode = repMode(rep); c.shuffleModeEnabled = shuf }
+        }
+
+        @JavascriptInterface
+        fun musicVol(v: Int) {
+            Store.put(this@MainActivity, "mvol", v.coerceIn(0, 200).toString())
+            runOnUiThread { MusicService.instance?.setVolume(v) }
+        }
+
+        @JavascriptInterface
+        fun musicDelete(id: String) = runOnUiThread {
+            controller?.let { c ->
+                for (i in c.mediaItemCount - 1 downTo 0) if (c.getMediaItemAt(i).mediaId == id) c.removeMediaItem(i)
+            }
+            MusicLib.delete(this@MainActivity, id)
+        }
+
+        @JavascriptInterface
+        fun musicLookup(url: String) {
+            if (url.length > 500) return
+            lifecycleScope.launch {
+                val o = withContext(Dispatchers.IO) { MusicLib.tiktok(url.trim()) }
+                runJs("window.onTikTok&&window.onTikTok(${o})")
+            }
+        }
+
+        @JavascriptInterface
+        fun musicState() = runOnUiThread { if (MusicService.instance != null) withController { reportMusic(it) } }
+
+        /** Opens a TikTok link in the TikTok app (or the browser). */
+        @JavascriptInterface
+        fun openUrl(url: String) = runOnUiThread {
+            if (Regex("^https://([a-z0-9-]+\\.)*tiktok\\.com/").containsMatchIn(url)) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+        }
+    }
+
+    // ----- Music player control -----
+    private var controller: androidx.media3.session.MediaController? = null
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
+
+    private val musicListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = reportMusic(player)
+    }
+
+    private fun reportMusic(p: Player) {
+        val o = JSONObject().put("playing", p.isPlaying).put("id", p.currentMediaItem?.mediaId ?: "")
+        runJs("window.onMusic&&window.onMusic($o)")
+    }
+
+    private fun withController(f: (androidx.media3.session.MediaController) -> Unit) {
+        controller?.let { f(it); return }
+        val fut = controllerFuture ?: androidx.media3.session.MediaController.Builder(
+            this, androidx.media3.session.SessionToken(this, android.content.ComponentName(this, MusicService::class.java))
+        ).buildAsync().also { controllerFuture = it }
+        fut.addListener({
+            val c = runCatching { fut.get() }.getOrNull() ?: return@addListener
+            if (controller == null) { controller = c; c.addListener(musicListener) }
+            f(c)
+        }, androidx.core.content.ContextCompat.getMainExecutor(this))
+    }
+
+    private fun repMode(rep: String) = when (rep) {
+        "one" -> Player.REPEAT_MODE_ONE
+        "off" -> Player.REPEAT_MODE_OFF
+        else -> Player.REPEAT_MODE_ALL
+    }
+
+    private fun playList(json: String) {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+        val arr = o.optJSONArray("items") ?: return
+        val items = ArrayList<androidx.media3.common.MediaItem>()
+        var start = 0
+        val wanted = o.optInt("start")
+        for (i in 0 until arr.length()) {
+            val it = arr.getJSONObject(i)
+            val f = MusicLib.file(this, it.optString("id")) ?: continue
+            if (i == wanted) start = items.size
+            items.add(
+                androidx.media3.common.MediaItem.Builder()
+                    .setMediaId(it.optString("id"))
+                    .setUri(Uri.fromFile(f))
+                    .setMediaMetadata(
+                        androidx.media3.common.MediaMetadata.Builder()
+                            .setTitle(it.optString("t"))
+                            .setArtist(it.optString("by").ifEmpty { "CalLift X" })
+                            .build()
+                    ).build()
+            )
+        }
+        if (items.isEmpty()) { runJs("window.toastMsg&&window.toastMsg('That sound file is missing')"); return }
+        askNotifyOnce()
+        withController { c ->
+            c.setMediaItems(items, start, 0)
+            c.repeatMode = repMode(o.optString("rep"))
+            c.shuffleModeEnabled = o.optBoolean("shuf")
+            c.prepare(); c.play()
+        }
+    }
+
+    private val pickSounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> importSounds(uris) }
+
+    private fun importSounds(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        lifecycleScope.launch {
+            val added = withContext(Dispatchers.IO) { uris.take(30).mapNotNull { MusicLib.import(this@MainActivity, it) } }
+            if (added.isEmpty()) runJs("window.toastMsg&&window.toastMsg('Could not add that file (80 MB max)')")
+            else runJs("window.onMusicAdded&&window.onMusicAdded(${JSONArray(added)})")
+        }
+    }
+
+    // ----- Shares from other apps (TikTok links, saved videos, audio) and notification taps -----
+    private var pageReady = false
+    private var pendingIntent: Intent? = null
+
+    private fun handleIntent(i: Intent?) {
+        if (i == null) return
+        if (!pageReady) { pendingIntent = i; return }
+        i.getStringExtra("tab")?.takeIf { t -> t.length <= 12 && t.all { it.isLetter() } }?.let { t ->
+            runJs("window.setTab&&window.setTab(${JSONObject.quote(t)})")
+            i.removeExtra("tab")
+        }
+        when (i.action) {
+            Intent.ACTION_SEND -> {
+                val text = i.getStringExtra(Intent.EXTRA_TEXT)
+                @Suppress("DEPRECATION")
+                val stream = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (stream != null) importSounds(listOf(stream))
+                else if (text != null) {
+                    val link = Regex("https://\\S*tiktok\\.com\\S*").find(text)?.value
+                    if (link != null) runJs("window.onShareLink&&window.onShareLink(${JSONObject.quote(link)})")
+                    else runJs("window.toastMsg&&window.toastMsg('Only TikTok links can be saved to Music')")
+                }
+                i.action = null
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                @Suppress("DEPRECATION")
+                val list = i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                if (list != null) importSounds(list)
+                i.action = null
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onDestroy() {
+        controllerFuture?.let { androidx.media3.session.MediaController.releaseFuture(it) }
+        controller = null; controllerFuture = null
+        super.onDestroy()
     }
 
     /** Runs JavaScript in the page from any thread. */
@@ -264,6 +443,8 @@ class MainActivity : ComponentActivity() {
                 prefs.markProfileApplied()
             }
             web.evaluateJavascript("window.setTab&&window.setTab(${JSONObject.quote(s.lastTab)})", null)
+            pageReady = true
+            handleIntent(pendingIntent ?: intent); pendingIntent = null
         }
     }
 
