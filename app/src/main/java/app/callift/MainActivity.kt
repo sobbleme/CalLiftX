@@ -225,6 +225,10 @@ class MainActivity : ComponentActivity() {
 
     private val musicListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = reportMusic(player)
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            val msg = "Couldn't play that sound (" + error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ') + ")"
+            runJs("window.toastMsg&&window.toastMsg(${JSONObject.quote(msg)})")
+        }
     }
 
     private fun reportMusic(p: Player) {

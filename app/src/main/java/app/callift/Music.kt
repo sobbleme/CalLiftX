@@ -55,8 +55,69 @@ object MusicLib {
                 }
             }
         }
+        // Keep just the sound from videos: smaller, and nothing for the player to trip over.
+        var final = out
+        if (hasVideo(out)) {
+            val m4a = File(dir(c), "$id.m4a.tmp")
+            val full = durationMs(out)
+            if (extractAudio(out, m4a) && durationMs(m4a) >= full - 1500) {
+                final = File(dir(c), "$id.m4a"); out.delete(); m4a.renameTo(final)
+            } else m4a.delete()
+        }
         JSONObject().put("id", id).put("t", name.substringBeforeLast('.').take(80).ifBlank { "Sound" })
+            .put("d", (durationMs(final) / 1000).toInt())
     }.getOrNull()
+
+    private fun durationMs(f: File): Long = runCatching {
+        android.media.MediaMetadataRetriever().run {
+            try { setDataSource(f.path); extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { release() }
+        }
+    }.getOrDefault(0L)
+
+    private fun hasVideo(f: File): Boolean = runCatching {
+        val ex = android.media.MediaExtractor()
+        try { ex.setDataSource(f.path); (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } }
+        finally { ex.release() }
+    }.getOrDefault(false)
+
+    /** Copies the AAC sound track of a video into an .m4a file, without re-encoding. */
+    private fun extractAudio(src: File, dst: File): Boolean {
+        val ex = android.media.MediaExtractor()
+        var mux: android.media.MediaMuxer? = null
+        return runCatching {
+            ex.setDataSource(src.path)
+            val idx = (0 until ex.trackCount).firstOrNull {
+                ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME) == "audio/mp4a-latm"
+            } ?: return@runCatching false
+            val fmt = ex.getTrackFormat(idx)
+            ex.selectTrack(idx)
+            val m = android.media.MediaMuxer(dst.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { mux = it }
+            val track = m.addTrack(fmt)
+            m.start()
+            val size = if (fmt.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+            val buf = java.nio.ByteBuffer.allocate(maxOf(size, 256 * 1024))
+            val info = android.media.MediaCodec.BufferInfo()
+            var offset = Long.MIN_VALUE
+            var last = -1L
+            var samples = 0
+            while (true) {
+                buf.clear()
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                if (offset == Long.MIN_VALUE) offset = minOf(0L, ex.sampleTime)
+                val t = maxOf(ex.sampleTime - offset, last + 1)
+                info.set(0, n, t, 0)
+                m.writeSampleData(track, buf, info)
+                last = t; samples++
+                ex.advance()
+            }
+            m.stop()
+            samples > 0
+        }.getOrDefault(false).also {
+            runCatching { mux?.release() }
+            ex.release()
+        }
+    }
 
     /**
      * TikTok has no official way to get a sound's audio, so a link is saved with its title and creator
@@ -115,6 +176,13 @@ class MusicService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         player.setAudioSessionId(sid)
+        // Sounds only: never decode the picture of videos saved from TikTok. Some phones can't decode
+        // TikTok's video format, and a video decoder error would stop the sound partway through.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .setTrackTypeDisabled(C.TRACK_TYPE_IMAGE, true)
+            .build()
         enhancer = runCatching { LoudnessEnhancer(sid) }.getOrNull()
         val open = PendingIntent.getActivity(
             this, 30, Intent(this, MainActivity::class.java).putExtra("tab", "me"),
