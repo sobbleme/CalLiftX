@@ -427,7 +427,7 @@ ${bank(ks)}<div class="card coach"><h2>${H("💭","var(--t-lav)","Weekly reflect
 function meV(){const p=S.p,s=sug(),f=(l,k,v,t="number")=>`<div><label for="p-${k}">${l}</label><input id="p-${k}" type="${t}" inputmode="decimal" step="any" min="0" data-c="p" data-d="${k}" value="${v||""}"></div>`,
 o=(l,k,a)=>`<div><label for="p-${k}">${l}</label><select id="p-${k}" data-c="p" data-d="${k}">${a.map(x=>`<option value="${x[0]}"${String(x[0])===String(p[k])?" selected":""}>${x[1]}</option>`).join("")}</select></div>`;
 const units=`<div class="g2" style="margin-top:16px"><div><label>Weight unit</label><div class="btns"><button data-a="unit" data-d="kg"${S.u==="kg"?' class="pri"':""}>kg</button><button data-a="unit" data-d="lb"${S.u==="lb"?' class="pri"':""}>lb</button></div></div><div><label>Height</label><div class="btns"><button data-a="hu" data-d="cm"${S.hu==="cm"?' class="pri"':""}>cm</button><button data-a="hu" data-d="in"${S.hu==="in"?' class="pri"':""}>in</button></div></div></div>`;
-return `<div class="sec">You and your goal</div>
+return `${updCard()}<div class="sec">You and your goal</div>
 <div class="card"><h2>${H("🙂","var(--sky)","Body stats")}</h2><div class="g2">${f("Age","age",p.age)}${o("Biological sex","sex",[["m","Male"],["f","Female"]])}${f("Height ("+S.hu+")","h",S.hu==="in"?R(p.h/2.54*10)/10:p.h)}${f("Weight ("+S.u+")","w",lastW())}${o("Primary goal","goal",[["bulk","Build muscle (bulk)"],["cut","Lose fat (cut)"],["recomp","Recomposition"],["maintain","Maintain"],["custom","Custom pace (use + or − weekly change)"]])}${f("Goal weight ("+S.u+")","gw",p.gw)}${f("Weekly change ("+S.u+"/wk)","rate",p.rate)}${f("Training days per week","freq",p.freq)}</div>${units}
 ${fold("more-stats","More body details",`<div class="g2">${f("Body fat % (optional)","bf",p.bf)}${o("Activity level","act",[[1.2,"Little exercise"],[1.375,"Light, 1–3 days"],[1.55,"Moderate, 3–5 days"],[1.725,"Hard, 6–7 days"]])}</div>`,"Body fat and activity level","inner")}</div>
 <div class="sec">Targets</div>
@@ -442,7 +442,7 @@ ${fold("weekday",`<h2>${H("📆","var(--t-mint)","Targets by weekday")}</h2>`,`<
 ${fold("backup",`<h2>${H("💾","var(--t-mint)","Backup")}</h2>`,`<div class="mute" style="margin-bottom:10px">Export puts all your data in the box as text. To restore, paste a backup into the box and tap Import.</div><textarea id="bk" rows="3" aria-label="Backup data"></textarea><div class="btns" style="margin-top:10px"><button class="pri" data-a="bx">Export</button><button data-a="bi">Import</button></div>`,"Export or restore all your data")}
 <div class="sec">Feedback</div>
 <div class="card t-peach"><h2>${H("💡","var(--yel)","Missing something?")}</h2><div class="mute" style="margin-bottom:12px">Write down anything you wish the app did. Notes stay on this device until you copy them to Claude.</div><button class="pri" data-a="sg" style="width:100%">💡 Suggest or note something</button></div>
-${HOSTED?"":`<div class="card"><h2>${H("📲","var(--mint)","Put it on your phone")}</h2><p class="mute" style="margin-top:0"><b>iPhone:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> open it in Chrome, tap the ⋮ menu, then Install app or Add to home screen.</p><p class="mute" style="margin-bottom:0">It opens full screen like an app. Your data lives on that device, so use Backup (under Your data) before switching phones.</p></div>`}`}
+${HOSTED?"":`<div class="card"><h2>${H("📲","var(--mint)","Put it on your phone")}</h2><p class="mute" style="margin-top:0"><b>iPhone:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> open it in Chrome, tap the ⋮ menu, then Install app or Add to home screen.</p><p class="mute" style="margin-bottom:0">It opens full screen like an app. Your data lives on that device, so use Backup (under Your data) before switching phones.</p></div>`}${updFoot()}`}
 
 // ===== PR points: awarded once per exercise per day when a set makes a new personal record =====
 const PR_BASE=50,PR_BONUS=50;
@@ -526,6 +526,24 @@ padd:d=>{const[id,w]=d.d.split(":"),p=PLAN[id];if(!p)return 1;snap();const ids={
  if(w){const sc=S.sched=S.sched||{};for(let i=0;i<7;i++)delete sc[i];p[4].forEach((wd,i)=>{sc[wd]=ids[p[5][i%p[5].length][0]]})}
  $("md").hidden=true;tab="plan";(S.sub=S.sub||{}).lift="plan";toast(p[1]+" added"+(w?" and set for your week":""),1)}};
 
+// ===== In-app updates (Android app only). The native Updater checks GitHub releases and installs. =====
+let UP={st:"",pct:0,cur:0,latest:0,available:false,name:"",asked:0};
+const updCard=()=>{if(!HOSTED||!UP.available)return "";const v="1.0."+UP.latest,s=UP.st;
+const body=s==="downloading"?`<div class="mute" style="margin:6px 0">Downloading… ${UP.pct}%</div><div class="bar"><i style="width:${Math.max(3,UP.pct)}%;background:var(--mint)"></i></div>`
+:s==="installing"?`<div style="margin-top:6px">Tap <b>Update</b> on the next screen. Your data stays.</div><button data-a="upd" style="width:100%;margin-top:10px">Open the Update screen again</button>`
+:s==="permission"?`<div style="margin-top:6px">In the screen that opened, turn on <b>Allow from this source</b>, then come back. You only do this once.</div>`
+:s==="denied"?`<div style="margin-top:6px">CalLift needs permission to install its updates.</div><button class="pri" data-a="upd" style="width:100%;margin-top:10px">Try again</button>`
+:s==="error"?`<div style="margin-top:6px">The download didn't finish. Check your internet and try again.</div><button class="pri" data-a="upd" style="width:100%;margin-top:10px">Try again</button>`
+:`<div class="mute" style="margin:4px 0 10px">Version ${v} is ready (you have ${esc(UP.name)}). Your data stays.</div><button class="pri" data-a="upd" style="width:100%">Update now</button>`;
+return `<div class="card t-mint" id="updc"><h2>${H("🎁","var(--mint)","Update available")}</h2>${body}</div>`};
+const updFoot=()=>HOSTED?`<div class="mute" style="text-align:center;margin:4px 0 18px">CalLift X ${esc(UP.name||"")} · <button class="ghost" data-a="updchk" style="display:inline;padding:4px 6px;min-height:0;text-decoration:underline">Check for updates</button></div>`:"";
+const updPaint=()=>{if(tab!=="me")return;const el=$("updc"),h=updCard();if(el){if(h)el.outerHTML=h;else el.remove()}else if(h)render()};
+window.onUpdate=o=>{const was=UP.available;UP={...UP,...o};if(UP.asked){UP.asked=0;if(!UP.available)toast(UP.latest?"You're on the newest version 👍":"Couldn't check right now. Try again later.")}
+if(UP.available&&!was&&S.updSeen!==UP.latest){S.updSeen=UP.latest;persist();toast("🎁 A new version of CalLift is ready. Update it from Profile.")}
+if(tab==="me")render()};
+window.onUpdateState=(st,pct)=>{UP.st=st;UP.pct=pct;updPaint()};
+const UA={upd:()=>{try{AndroidShell.startUpdate()}catch(e){}return 1},updchk:()=>{UP.asked=1;try{AndroidShell.checkUpdate()}catch(e){}toast("Checking…");return 1}};
+
 // ===== Decoration shop: cosmetic only, saved in S.deco (included in Backup) =====
 // Prices: common items in PR points (🪙), premium items in Stars (⭐, cur:"star"). Free items have p:0.
 const SHOP=[
@@ -566,7 +584,7 @@ const GRP={day:"day",lift:"lift",plan:"lift",wk:"wk",body:"wk",rank:"wk",me:"me"
 const fold=(k,title,body,sub,cls)=>`<details class="fold ${cls||"card"}" data-fold="${k}"${FO[k]?" open":""}><summary><div>${title}${sub?`<span class="mute">${sub}</span>`:""}</div></summary><div class="fb">${body}</div></details>`;
 const H=(ic,c,t)=>`<span class="bd" style="background:${c}" aria-hidden="true">${ic}</span>${t}`;
 document.addEventListener("toggle",e=>{const f=e.target;if(f.dataset&&f.dataset.fold)FO[f.dataset.fold]=f.open},true);
-const A={...DA,...PA,seg:d=>{tab=d.d;(S.sub=S.sub||{})[GRP[d.d]]=d.d},fine:d=>{FO["fine"+d.d]=!FO["fine"+d.d]},hs:()=>{try{AndroidHealth.sync();toast("Syncing with Health Connect…")}catch(e){toast("Live sync is only in the Android app")}return 1},bv:d=>{S.bv=d.d},br:d=>{BR.mu=d.d||"";BR.eq="";BR.q="";brM();return 1},bmu:d=>{BR.mu=BR.mu===d.d?"":d.d;brM();return 1},beq:d=>{BR.eq=BR.eq===d.d?"":d.d;brM();return 1},
+const A={...DA,...PA,...UA,seg:d=>{tab=d.d;(S.sub=S.sub||{})[GRP[d.d]]=d.d},fine:d=>{FO["fine"+d.d]=!FO["fine"+d.d]},hs:()=>{try{AndroidHealth.sync();toast("Syncing with Health Connect…")}catch(e){toast("Live sync is only in the Android app")}return 1},bv:d=>{S.bv=d.d},br:d=>{BR.mu=d.d||"";BR.eq="";BR.q="";brM();return 1},bmu:d=>{BR.mu=BR.mu===d.d?"":d.d;brM();return 1},beq:d=>{BR.eq=BR.eq===d.d?"":d.d;brM();return 1},
 badd:d=>{const x=CAT[+d.d];day(cur).wo.push(mkEx(x.n,x.m,3,8));if(!S.lib.some(l=>same(l.n,x.n)))S.lib.push({n:x.n,m:x.m,eq:x.eq,rs:0,note:""});toast("Added "+x.n)},
 wt:d=>{const x=day(cur);x.w=Math.max(0,(x.w||0)+ +d.d)},fz:()=>{const x=day(cur);x.fz=!x.fz},
 sn:()=>{modal('<h2>Scan meal</h2><div class="mute" style="margin-bottom:10px">Take or choose a photo. You can adjust everything before it is logged.</div><input type="file" accept="image/*" capture="environment" data-c="scf" aria-label="Meal photo"><button data-a="x" style="width:100%;margin-top:10px">Cancel</button>');return 1},
@@ -632,7 +650,7 @@ document.addEventListener("drop",e=>{const r=e.target.closest&&e.target.closest(
 document.addEventListener("input",e=>{if(e.target.id==="plw")$("plo").textContent=plates(+e.target.value);if(e.target.id==="brq"){BR.q=e.target.value;$("brl").innerHTML=brList()}if(e.target.id==="scg"){const g=+e.target.value||0,f=scan.f;[["sc_c",1],["sc_p",2],["sc_k",3],["sc_f",4]].forEach(([i,j])=>{$(i).value=R(f[j]*g/100)})}});
 document.addEventListener("change",e=>{const i=e.target.closest("[data-c]");if(!i)return;if(!C[i.dataset.c](i.dataset,i)){persist();render()}});
 document.addEventListener("submit",e=>{e.preventDefault();const f=e.target;F[f.dataset.f](f);persist();render()});
-ensureDeco();applyDeco();render();if(S.stars&&S.stars.intro!=null&&!S.stars.seen){S.stars.seen=1;persist();setTimeout(()=>toast(S.stars.intro?"⭐ Stars are here! You earned "+S.stars.intro+" Stars from past streak weeks.":"⭐ Stars are here! Hit your training days this week to earn some."),S.pts&&!S.pts.seen?4200:700)}if(S.pts&&S.pts.intro!=null&&!S.pts.seen){S.pts.seen=1;persist();setTimeout(()=>toast(S.pts.intro?"🪙 PR points are here! You start with "+S.pts.bal+" points from past PRs.":"🪙 PR points are here! Beat a personal record to earn some."),700)}
+ensureDeco();applyDeco();render();if(HOSTED)setTimeout(()=>{try{AndroidShell.checkUpdate()}catch(e){}},1500);if(S.stars&&S.stars.intro!=null&&!S.stars.seen){S.stars.seen=1;persist();setTimeout(()=>toast(S.stars.intro?"⭐ Stars are here! You earned "+S.stars.intro+" Stars from past streak weeks.":"⭐ Stars are here! Hit your training days this week to earn some."),S.pts&&!S.pts.seen?4200:700)}if(S.pts&&S.pts.intro!=null&&!S.pts.seen){S.pts.seen=1;persist();setTimeout(()=>toast(S.pts.intro?"🪙 PR points are here! You start with "+S.pts.bal+" points from past PRs.":"🪙 PR points are here! Beat a personal record to earn some."),700)}
 })();
 </script>
 </body>

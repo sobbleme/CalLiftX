@@ -99,6 +99,20 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
         }
+
+        /** In-app updates: the page asks for a check on start, and the user taps Update now. */
+        @JavascriptInterface
+        fun checkUpdate() = runOnUiThread { updater.check() }
+
+        @JavascriptInterface
+        fun startUpdate() = runOnUiThread { updater.start() }
+    }
+
+    private val updater by lazy { Updater(this) { code -> web.post { web.evaluateJavascript(code, null) } } }
+
+    override fun onResume() {
+        super.onResume()
+        updater.resume()
     }
 
     /** Background around the WebView; follows the page's color theme. */
