@@ -243,6 +243,10 @@ html[data-bar=gold] .bar i,.bar.b-gold i{background-image:linear-gradient(180deg
 .mb{flex:none;width:42px;height:42px;min-width:42px;padding:0;border-radius:50%;display:inline-grid;place-items:center;font-size:15px}
 .mvol{display:flex;align-items:center;gap:8px;margin-bottom:6px}.mvol input{flex:1;min-width:0;accent-color:var(--cal)}#mvl{min-width:46px;text-align:right}#mvl.boost{color:var(--pr)}
 .mwarn{font-size:12px;margin:0 0 8px}
+.mseek{margin:-2px 0 12px}.mseek input{-webkit-appearance:none;appearance:none;width:100%;height:6px;margin:8px 0 4px;padding:0;border:0;border-radius:99px;background:linear-gradient(to right,var(--cal) var(--p,0%),rgba(60,40,20,.16) var(--p,0%));box-shadow:none;cursor:pointer}
+.mseek input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--cal);border:2.5px solid var(--paper,#FFF8E7);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.mseek input::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:var(--cal);border:2.5px solid #FFF8E7}
+.mseek input:disabled{opacity:.45;cursor:default}.mtimes{display:flex;justify-content:space-between;font-size:12px;font-variant-numeric:tabular-nums;opacity:.75}
 .mlist{margin-top:12px}.mrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:2px dashed var(--line)}.mrow .g{min-width:0}.mrow .g b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mrow.cur .g b{color:var(--cal)}.mic{flex:none;font-size:20px}
 .ttw{width:min(100%,calc(56vh*9/16));aspect-ratio:9/16;margin:0 auto;border:var(--o) solid var(--line);border-radius:var(--rs);overflow:hidden;background:#000}.ttw iframe{width:100%;height:100%;border:0}
 /* Player card (Day): rank, EXP, weekly streak, wallet, shop door */
@@ -776,7 +780,11 @@ meal:f=>{const d=day(cur),n=f.n.value.trim();if(!n||!d.food.length)return;(S.mea
 // Browser: <audio> + Web Audio gain with a limiter, Media Session controls; files kept in IndexedDB.
 // TikTok links have no official audio access, so they're saved with title/creator and play in TikTok's embedded player.
 const MU=()=>S.music||(S.music={list:[],vol:100,rep:"all",shuf:false});
-let MP={on:false,id:null};
+let MP={on:false,id:null,pos:0,dur:0},MSK=false;
+const muT=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const muSeekBar=ok=>{const d=ok?MP.dur:0,p=Math.min(ok?MP.pos:0,d),pc=d?p/d*100:0;return `<div class="mseek"><input id="mseek" type="range" min="0" max="${d||1}" step="0.1" value="${p}" style="--p:${pc}%" aria-label="Position in sound"${d?"":" disabled"}><div class="mtimes"><span id="mpos">${muT(p)}</span><span id="mdur">${d?muT(d):"0:00"}</span></div></div>`};
+const muTick=()=>{if(MSK)return;const el=$("mseek");if(!el)return;const d=MP.dur||0,p=Math.min(MP.pos||0,d);if(+el.max!==(d||1))el.max=d||1;el.disabled=!d;el.value=p;el.style.setProperty("--p",(d?p/d*100:0)+"%");$("mpos").textContent=muT(p);$("mdur").textContent=d?muT(d):"0:00"};
+const muSeek=v=>{MP.pos=v;if(HOSTED)nat("musicSeek",Math.round(v*1000));else if(MZA&&MZA.src)MZA.currentTime=v;muTick()};
 const muFiles=()=>MU().list.filter(x=>x.k==="f");
 const TTRX=/^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i;
 let MZA=null,MZG=null,MZQ=[],MZI=0;
@@ -784,7 +792,7 @@ const mzDb=()=>new Promise((ok,no)=>{const r=indexedDB.open("callift-music",1);r
 const mzDo=(mode,fn)=>mzDb().then(db=>new Promise((ok,no)=>{const t=db.transaction("f",mode),q=fn(t.objectStore("f"));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>no(t.error)}));
 const mzGain=()=>{if(MZG)MZG.gain.value=MU().vol/100};
 const mzInit=()=>{if(MZA)return;MZA=new Audio();try{const ac=new(window.AudioContext||window.webkitAudioContext)(),src=ac.createMediaElementSource(MZA),lim=ac.createDynamicsCompressor();MZG=ac.createGain();lim.threshold.value=-3;lim.knee.value=2;lim.ratio.value=20;lim.attack.value=.003;lim.release.value=.2;src.connect(MZG).connect(lim).connect(ac.destination);MZA._ac=ac}catch(e){}
- MZA.onended=()=>muNext(1,true);MZA.onplay=MZA.onpause=()=>{MP.on=!MZA.paused;muPaint()};
+ MZA.onended=()=>muNext(1,true);MZA.ontimeupdate=MZA.onloadedmetadata=MZA.ondurationchange=()=>{MP.pos=MZA.currentTime||0;MP.dur=isFinite(MZA.duration)?MZA.duration:0;muTick()};MZA.onplay=MZA.onpause=()=>{MP.on=!MZA.paused;muPaint()};
  if(navigator.mediaSession)[["play",()=>muToggle(true)],["pause",()=>MZA.pause()],["nexttrack",()=>muNext(1)],["previoustrack",()=>muNext(-1)]].forEach(([a,f])=>{try{navigator.mediaSession.setActionHandler(a,f)}catch(e){}})};
 const mzLoad=i=>{MZI=i;const it=MZQ[i];if(!it)return;mzDo("readonly",s=>s.get(it.id)).then(b=>{if(!b){toast("That sound file is missing");return}if(MZA.src)URL.revokeObjectURL(MZA.src);MZA.src=URL.createObjectURL(b);MZA.loop=MU().rep==="one";if(MZA._ac)MZA._ac.resume();MZA.play().catch(()=>{});MP.id=it.id;if(navigator.mediaSession&&window.MediaMetadata)navigator.mediaSession.metadata=new MediaMetadata({title:it.t,artist:it.by||"CalLift X"});muPaint()}).catch(()=>toast("Couldn't play that sound"))};
 const muPlay=id=>{const L=muFiles();if(!L.length)return;const m=MU();
@@ -794,7 +802,7 @@ const muNext=(dir,auto)=>{if(HOSTED){nat("musicCmd",dir>0?"next":"prev");return}
 const muToggle=play=>{const f=muFiles();if(!f.length){toast("Add a sound file first");return}
  if(HOSTED){if(!MP.id||!f.some(x=>x.id===MP.id))muPlay(f[0].id);else nat("musicCmd","toggle");return}
  if(!MZA||!MZA.src){muPlay(f[0].id);return}if(MZA.paused||play){if(MZA._ac)MZA._ac.resume();MZA.play().catch(()=>{})}else MZA.pause()};
-window.onMusic=o=>{MP.on=!!(o&&o.playing);MP.id=(o&&o.id)||null;muPaint()};
+window.onMusic=o=>{const on=!!(o&&o.playing),id=(o&&o.id)||null,ch=on!==MP.on||id!==MP.id;MP.on=on;MP.id=id;MP.pos=((o&&o.pos)||0)/1000;MP.dur=((o&&o.dur)||0)/1000;if(ch)muPaint();else muTick()};
 const muLook=url=>{url=String(url||"").trim().match(/https:\/\/\S+/);url=url&&url[0];if(!url||!TTRX.test(url)){toast("That doesn't look like a TikTok link");return}
  if(MU().list.some(x=>x.u===url)){toast("Already saved");return}
  if(HOSTED){nat("musicLookup",url);toast("Looking it up…");return}
@@ -808,7 +816,7 @@ const muAddWeb=()=>{const inp=document.createElement("input");inp.type="file";in
 const muPaint=()=>{if(tab!=="me")return;const el=$("mbody");if(el)el.outerHTML=muBody()};
 const muRep=r=>r==="one"?"🔂 Repeat one":r==="all"?"🔁 Repeat all":"➡️ No repeat";
 const muBody=()=>{const m=MU(),cur=m.list.find(x=>x.id===MP.id);
-return `<div id="mbody"><div class="mnow"><div class="g"><b>${cur?esc(cur.t):"Nothing playing"}</b><div class="mute">${cur?(MP.on?"Playing":"Paused")+(m.rep==="one"?" · on repeat":""):"Pick a sound below"}</div></div><button class="mb" data-a="muprev" aria-label="Previous sound">⏮</button><button class="mb pri" data-a="mutog" aria-label="${MP.on?"Pause":"Play"}">${MP.on?"⏸":"▶"}</button><button class="mb" data-a="munext" aria-label="Next sound">⏭</button></div>
+return `<div id="mbody"><div class="mnow"><div class="g"><b>${cur?esc(cur.t):"Nothing playing"}</b><div class="mute">${cur?(MP.on?"Playing":"Paused")+(m.rep==="one"?" · on repeat":""):"Pick a sound below"}</div></div><button class="mb" data-a="muprev" aria-label="Previous sound">⏮</button><button class="mb pri" data-a="mutog" aria-label="${MP.on?"Pause":"Play"}">${MP.on?"⏸":"▶"}</button><button class="mb" data-a="munext" aria-label="Next sound">⏭</button></div>${muSeekBar(!!cur&&cur.k==="f")}
 <div class="mvol"><span aria-hidden="true">🔈</span><input id="mvol" type="range" min="0" max="200" step="5" value="${m.vol}" aria-label="Volume"><b id="mvl" class="${m.vol>100?"boost":""}">${m.vol}%</b></div>
 <div id="mwarn" class="mute mwarn"${m.vol>100?"":" hidden"}>🔊 Boost is on. If it sounds harsh, turn it down, and go easy on your ears with headphones.</div>
 <div class="btns"><button class="chip${m.rep!=="off"?" on":""}" data-a="murep">${muRep(m.rep)}</button><button class="chip${m.shuf?" on":""}" data-a="mushuf" aria-pressed="${!!m.shuf}">🔀 Shuffle</button></div>
@@ -827,7 +835,8 @@ mutt:()=>{modal(`<h2>Save a TikTok sound</h2><div class="mute" style="margin-bot
 muopen:d=>{const x=MU().list.find(y=>y.id===d.d);if(!x||!TTRX.test(x.u))return 1;if(HOSTED)nat("openUrl",x.u);else window.open(x.u,"_blank","noopener");return 1}};
 const MUF={mutt:f=>{muLook(f.u.value);return 1}};
 document.addEventListener("input",e=>{if(e.target.id!=="mvol")return;const v=+e.target.value,l=$("mvl");MU().vol=v;l.textContent=v+"%";l.className=v>100?"boost":"";$("mwarn").hidden=v<=100;if(HOSTED)nat("musicVol",v);else mzGain()});
-document.addEventListener("change",e=>{if(e.target.id==="mvol")persist()});
+document.addEventListener("change",e=>{if(e.target.id==="mvol")persist();if(e.target.id==="mseek"){MSK=false;muSeek(+e.target.value)}});
+document.addEventListener("input",e=>{if(e.target.id!=="mseek")return;MSK=true;const v=+e.target.value,d=+e.target.max||1;e.target.style.setProperty("--p",v/d*100+"%");$("mpos").textContent=muT(v)});
 
 // ===== Decoration shop: cosmetic only, saved in S.deco (included in Backup) =====
 // Prices: common items in PR points (🪙), premium items in Stars (⭐, cur:"star"). Free items have p:0.

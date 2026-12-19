@@ -191,6 +191,9 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun musicSeek(ms: Double) = runOnUiThread { controller?.seekTo(ms.toLong().coerceAtLeast(0)) }
+
+        @JavascriptInterface
         fun musicDelete(id: String) = runOnUiThread {
             controller?.let { c ->
                 for (i in c.mediaItemCount - 1 downTo 0) if (c.getMediaItemAt(i).mediaId == id) c.removeMediaItem(i)
@@ -232,8 +235,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun reportMusic(p: Player) {
+        val dur = p.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET } ?: 0L
         val o = JSONObject().put("playing", p.isPlaying).put("id", p.currentMediaItem?.mediaId ?: "")
+            .put("pos", p.currentPosition).put("dur", dur)
         runJs("window.onMusic&&window.onMusic($o)")
+    }
+
+    /** While a sound plays and the app is open, sends the position twice a second for the seek bar. */
+    private val musicTick = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            controller?.let { if (it.isPlaying) reportMusic(it) }
+            musicTick.postDelayed(this, 500)
+        }
     }
 
     private fun withController(f: (androidx.media3.session.MediaController) -> Unit) {
@@ -398,11 +412,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         updater.resume()
         Watch.listen(this, true)
+        musicTick.removeCallbacks(tick); musicTick.post(tick)
     }
 
     override fun onPause() {
         super.onPause()
         Watch.listen(this, false)
+        musicTick.removeCallbacks(tick)
     }
 
     /** Background around the WebView; follows the page's color theme. */
