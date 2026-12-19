@@ -5,25 +5,35 @@ on:
   push:
     branches: [main]
 
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Build debug APK
         run: |
+          ls -la
           if [ -x ./gradlew ]; then
             ./gradlew :app:assembleDebug --stacktrace
-          else
+          elif command -v gradle >/dev/null 2>&1; then
             gradle :app:assembleDebug --stacktrace
+          else
+            echo "Gradle wrapper missing; checking project files"
+            exit 1
           fi
 
       - uses: actions/upload-artifact@v4
