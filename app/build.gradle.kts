@@ -32,6 +32,7 @@ android {
         }
     }
     buildFeatures { compose = true }
+    packaging { resources { excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/INDEX.LIST") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
@@ -41,6 +42,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("com.google.android.gms:play-services-base:18.5.0")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // Claude API (AI meal photo recognition), official Anthropic SDK
+    implementation("com.anthropic:anthropic-java:3.24.0")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")

@@ -144,6 +144,30 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun scanBarcodePhoto() = runOnUiThread { barcodePhoto() }
 
+        // ----- AI photo recognition (Claude, user's own API key; the key never goes to the page) -----
+        @JavascriptInterface
+        fun aiHasKey(): Boolean = AiFood.key(this@MainActivity) != null
+
+        @JavascriptInterface
+        fun aiSetKey(k: String): Boolean {
+            val t = k.trim()
+            if (!t.startsWith("sk-ant-") || t.length !in 20..400 || t.any { it.isWhitespace() }) return false
+            AiFood.setKey(this@MainActivity, t)
+            return true
+        }
+
+        @JavascriptInterface
+        fun aiClearKey() = AiFood.setKey(this@MainActivity, null)
+
+        @JavascriptInterface
+        fun aiFood(jpegB64: String) {
+            if (jpegB64.length > 8_000_000) return
+            lifecycleScope.launch {
+                val r = withContext(Dispatchers.IO) { AiFood.recognize(this@MainActivity, jpegB64) }
+                runJs("window.onAiFood&&window.onAiFood($r)")
+            }
+        }
+
         @JavascriptInterface
         fun shareImage(b64: String) = runOnUiThread { share(b64) }
 
