@@ -160,6 +160,15 @@ class MainActivity : ComponentActivity() {
         fun aiClearKey() = AiFood.setKey(this@MainActivity, null)
 
         @JavascriptInterface
+        fun aiLabel(jpegB64: String) {
+            if (jpegB64.length > 8_000_000) return
+            lifecycleScope.launch {
+                val r = withContext(Dispatchers.IO) { AiFood.label(this@MainActivity, jpegB64) }
+                runJs("window.onAiLabel&&window.onAiLabel($r)")
+            }
+        }
+
+        @JavascriptInterface
         fun aiFood(jpegB64: String) {
             if (jpegB64.length > 8_000_000) return
             lifecycleScope.launch {
