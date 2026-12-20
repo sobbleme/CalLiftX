@@ -142,6 +142,9 @@ class MainActivity : ComponentActivity() {
         fun scanBarcode() = runOnUiThread { scan() }
 
         @JavascriptInterface
+        fun scanBarcodePhoto() = runOnUiThread { barcodePhoto() }
+
+        @JavascriptInterface
         fun shareImage(b64: String) = runOnUiThread { share(b64) }
 
         @JavascriptInterface
@@ -364,13 +367,76 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun barcodeFail(why: String) = runJs("window.onBarcodeFail&&window.onBarcodeFail(${JSONObject.quote(why)})")
+
+    /**
+     * Live camera scanner from Google Play services. Its scanner part is downloaded on demand; apps installed
+     * outside the Play Store must ask for that download themselves, so do it first (one time).
+     */
     private fun scan() {
         val opts = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E)
             .build()
-        GmsBarcodeScanning.getClient(this, opts).startScan()
+        val scanner = GmsBarcodeScanning.getClient(this, opts)
+        val mi = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(this)
+        mi.areModulesAvailable(scanner)
+            .addOnSuccessListener { r ->
+                if (r.areModulesAvailable()) { startScan(scanner); return@addOnSuccessListener }
+                runJs("window.toastMsg&&window.toastMsg('Setting up the barcode scanner (one time)…')")
+                val listener = object : com.google.android.gms.common.moduleinstall.InstallStatusListener {
+                    override fun onInstallStatusUpdated(u: com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate) {
+                        val st = u.installState
+                        if (st == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED) {
+                            mi.unregisterListener(this); runOnUiThread { startScan(scanner) }
+                        } else if (st == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_FAILED ||
+                            st == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_CANCELED) {
+                            mi.unregisterListener(this); barcodeFail("setup")
+                        }
+                    }
+                }
+                mi.installModules(
+                    com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(scanner).setListener(listener).build()
+                ).addOnSuccessListener { res -> if (res.areModulesAlreadyInstalled()) { mi.unregisterListener(listener); startScan(scanner) } }
+                    .addOnFailureListener { mi.unregisterListener(listener); barcodeFail("setup") }
+            }
+            .addOnFailureListener { barcodeFail("setup") }
+    }
+
+    private fun startScan(scanner: com.google.mlkit.vision.codescanner.GmsBarcodeScanner) {
+        scanner.startScan()
             .addOnSuccessListener { b -> runJs("window.onBarcode&&window.onBarcode(${JSONObject.quote(b.rawValue ?: "")})") }
-            .addOnFailureListener { runJs("window.onBarcodeFail&&window.onBarcodeFail()") }
+            .addOnFailureListener { barcodeFail("camera") }
+    }
+
+    /** Fallback: take a photo of the barcode and read it with the reader built into the app (works offline). */
+    private var photoUri: Uri? = null
+    private val barcodeShot = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = photoUri
+        if (!ok || uri == null) return@registerForActivityResult
+        val img = runCatching { com.google.mlkit.vision.common.InputImage.fromFilePath(this, uri) }.getOrNull()
+            ?: return@registerForActivityResult barcodeFail("photo")
+        com.google.mlkit.vision.barcode.BarcodeScanning.getClient(
+            com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build()
+        ).process(img)
+            .addOnSuccessListener { list ->
+                val code = list.firstNotNullOfOrNull { b -> b.rawValue?.takeIf { v -> v.length in 6..14 && v.all { it.isDigit() } } }
+                if (code != null) runJs("window.onBarcode&&window.onBarcode(${JSONObject.quote(code)})") else barcodeFail("photo")
+            }
+            .addOnFailureListener { barcodeFail("photo") }
+    }
+
+    private fun cacheShot(name: String): Uri {
+        val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
+        return FileProvider.getUriForFile(this, "$packageName.updates", java.io.File(dir, name))
+    }
+
+    fun barcodePhoto() { photoUri = cacheShot("barcode.jpg"); runCatching { barcodeShot.launch(photoUri!!) } }
+
+    /** Meal photos: open the camera directly when the page asks for a capture. */
+    private val mealShot = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = photoUri
+        chooser?.onReceiveValue(if (ok && uri != null) arrayOf(uri) else null); chooser = null
     }
 
     private fun share(b64: String) {
@@ -462,7 +528,12 @@ class MainActivity : ComponentActivity() {
         }
         w.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
-                chooser?.onReceiveValue(null); chooser = cb; pick.launch("*/*"); return true
+                chooser?.onReceiveValue(null); chooser = cb
+                if (p.isCaptureEnabled && p.acceptTypes.any { it.startsWith("image") }) {
+                    photoUri = cacheShot("meal-${System.currentTimeMillis()}.jpg")
+                    if (runCatching { mealShot.launch(photoUri!!) }.isSuccess) return true
+                }
+                pick.launch("*/*"); return true
             }
         }
         w.addJavascriptInterface(Bridge(), "AndroidHealth")
